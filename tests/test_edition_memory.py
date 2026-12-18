@@ -160,3 +160,24 @@ def test_failed_edition_can_be_restarted(tmp_path):
     assert memory.start(EDITION_ID) is True
     assert memory.status(EDITION_ID) == RUNNING
     memory.close()
+
+
+def test_stale_running_edition_can_be_reclaimed_after_crash(tmp_path):
+    memory = EditionMemory(tmp_path / "editions.sqlite3")
+    assert memory.start(EDITION_ID) is True
+    memory._connection.execute(
+        "UPDATE edition_memory SET created_at = datetime('now', '-181 minutes') WHERE edition_id = ?",
+        (EDITION_ID,),
+    )
+    memory._connection.commit()
+    assert memory.start(EDITION_ID) is True
+    assert memory.status(EDITION_ID) == RUNNING
+    memory.close()
+
+
+def test_recent_running_edition_is_not_reclaimed(tmp_path):
+    memory = EditionMemory(tmp_path / "editions.sqlite3")
+    assert memory.start(EDITION_ID) is True
+    assert memory.start(EDITION_ID) is False
+    assert memory.status(EDITION_ID) == RUNNING
+    memory.close()
