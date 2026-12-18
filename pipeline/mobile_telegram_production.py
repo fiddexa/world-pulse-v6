@@ -819,19 +819,6 @@ def run_mobile_telegram_watchdog(
     for resolved in due_slots:
         edition_id = resolved["edition_id"]
 
-        if newspaper_delivery_already_sent(
-            edition_id
-        ):
-            result = {
-                "status": "SKIPPED",
-                "edition_id": edition_id,
-                "reason": "ALREADY_SENT",
-            }
-
-            results.append(result)
-            skipped += 1
-            continue
-
         result = run_mobile_telegram_release(
             current_time=current_time,
             resolved=resolved,
