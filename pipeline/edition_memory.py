@@ -127,34 +127,22 @@ class EditionMemory:
 
         edition_id = edition_id.strip()
 
-        try:
-            self._connection.execute(
-                """
-                INSERT INTO edition_memory (
-                    edition_id,
-                    status,
-                    created_at,
-                    completed_at
-                )
-                VALUES (
-                    ?,
-                    ?,
-                    CURRENT_TIMESTAMP,
-                    NULL
-                )
-                """,
-                (
-                    edition_id,
-                    RUNNING,
-                ),
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_memory (
+                edition_id, status, created_at, completed_at
             )
-
-            self._connection.commit()
-
-        except sqlite3.IntegrityError:
-            return False
-
-        return True
+            VALUES (?, ?, CURRENT_TIMESTAMP, NULL)
+            ON CONFLICT(edition_id) DO UPDATE SET
+                status = excluded.status,
+                created_at = CURRENT_TIMESTAMP,
+                completed_at = NULL
+            WHERE edition_memory.status = ?
+            """,
+            (edition_id, RUNNING, FAILED),
+        )
+        self._connection.commit()
+        return cursor.rowcount > 0
 
     def complete(
         self,
