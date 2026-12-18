@@ -264,13 +264,23 @@ def publish_edition_newspaper_to_telegram(
     total = len(pages)
 
     for index, page in enumerate(pages, start=1):
-        if log.page_has_been_sent(
-            identity,
-            TELEGRAM_NEWSPAPER,
-            index,
-        ):
+        page_status = log.page_status(
+            identity, TELEGRAM_NEWSPAPER, index
+        )
+        if page_status == "SENT":
             skipped_pages.append(index)
             continue
+        if page_status == "UNKNOWN":
+            return {
+                "status": "REVIEW_REQUIRED",
+                "edition_id": edition_id,
+                "reason": "PAGE_DELIVERY_OUTCOME_UNKNOWN",
+                "page_number": index,
+                "pages_sent": len(sent_pages) + len(skipped_pages),
+                "pages_total": total,
+                "sent_page_numbers": sent_pages,
+                "already_sent_page_numbers": skipped_pages,
+            }
 
         # Telegram publication is image-only.
         # No caption/text block is attached below the newspaper page.
@@ -284,6 +294,11 @@ def publish_edition_newspaper_to_telegram(
             isinstance(response, dict)
             and response.get("ok") is True
         ):
+            error_text = str(response.get("error", "")) if isinstance(response, dict) else "Invalid Telegram transport response"
+            if not error_text.startswith("Telegram HTTP "):
+                log.record_page_uncertain(
+                    identity, TELEGRAM_NEWSPAPER, index
+                )
             log.record_failed(
                 identity,
                 TELEGRAM_NEWSPAPER,
