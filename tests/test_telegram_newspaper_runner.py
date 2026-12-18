@@ -309,3 +309,41 @@ def test_http_5xx_outcome_is_not_retried_automatically(tmp_path):
     assert second["status"] == "REVIEW_REQUIRED"
     assert len(calls) == 1
     log.close()
+
+
+
+def test_process_interruption_after_request_start_requires_manual_review(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1800"
+    manifest = approved_manifest(tmp_path, edition_id)
+    log = SQLiteEditionDeliveryLog(":memory:")
+    page = tmp_path / "interrupted-page-01.png"
+    page.write_bytes(b"png")
+    calls = []
+
+    def interrupted_transport(**kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("simulated process interruption")
+
+    try:
+        publish_edition_newspaper_to_telegram(
+            edition_id, [page], approval_manifest_path=manifest,
+            transport=interrupted_transport, chat_id="@aroundthemain", log=log,
+        )
+        assert False, "transport interruption should propagate"
+    except RuntimeError as exc:
+        assert "simulated process interruption" in str(exc)
+
+    assert log.page_status(
+        {"edition_id": edition_id}, TELEGRAM_NEWSPAPER, 1
+    ) == "UNKNOWN"
+
+    retry = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=lambda **kwargs: calls.append(kwargs) or {
+            "ok": True, "result": {"message_id": 1001}
+        },
+        chat_id="@aroundthemain", log=log,
+    )
+    assert retry["status"] == "REVIEW_REQUIRED"
+    assert len(calls) == 1
+    log.close()
