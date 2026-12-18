@@ -298,13 +298,13 @@ def publish_edition_newspaper_to_telegram(
         # process is terminated after Telegram accepts the upload but before
         # the success record is committed, the next run must stop for review
         # rather than blindly sending a possible duplicate.
-        if not log.record_page_uncertain(
+        if not log.claim_page_attempt(
             identity, TELEGRAM_NEWSPAPER, index
         ):
             return {
                 "status": "FAILED",
                 "edition_id": edition_id,
-                "reason": "PAGE_ATTEMPT_STATE_NOT_SAVED",
+                "reason": "PAGE_ATTEMPT_ALREADY_CLAIMED_OR_STATE_NOT_SAVED",
                 "page_number": index,
             }
 
