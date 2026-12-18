@@ -336,6 +336,7 @@ def _retry_photo_transport(
         )
         retryable = (
             retry_after is not None
+            or error.startswith("Telegram HTTP 429")
             or any(error.startswith(item) for item in retryable_http_errors)
         )
 
