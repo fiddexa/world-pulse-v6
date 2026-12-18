@@ -41,6 +41,7 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Restore production state
+        id: restore_state
         shell: bash
         run: |
           set -euo pipefail
@@ -105,7 +106,7 @@ jobs:
           PY
 
       - name: Save production state
-        if: steps.release.outcome == 'success'
+        if: always() && steps.restore_state.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
