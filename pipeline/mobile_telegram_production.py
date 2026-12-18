@@ -453,8 +453,11 @@ def run_mobile_telegram_release(
                 "reason": "WOULD_RUN_PRODUCTION",
             }
 
+        # Build the edition for the selected publication slot, not
+        # for the watchdog's wall-clock time. The watchdog may run
+        # several minutes after a slot or catch up an earlier slot.
         production = run_production_job(
-            current_time=current_time,
+            current_time=slot_time,
             language=language,
             timeout=timeout,
         )
@@ -472,6 +475,19 @@ def run_mobile_telegram_release(
                 "status": "FAILED",
                 "edition_id": edition_id,
                 "reason": "EDITION_NOT_RETURNED",
+            }
+
+        generated_edition_id = str(
+            production.get("edition_id")
+            or edition.get("edition_id")
+            or ""
+        ).strip()
+        if generated_edition_id != edition_id:
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "generated_edition_id": generated_edition_id,
+                "reason": "GENERATED_EDITION_SLOT_MISMATCH",
             }
 
         edition["publication_date"] = (
