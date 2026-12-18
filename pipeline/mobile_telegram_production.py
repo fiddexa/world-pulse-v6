@@ -364,7 +364,7 @@ def _retry_photo_transport(
     }
 
 
-def run_mobile_telegram_release(
+def _run_mobile_telegram_release(
     *,
     current_time: datetime | None = None,
     resolved: dict | None = None,
@@ -416,9 +416,6 @@ def run_mobile_telegram_release(
             "reason": "SLOT_TOO_OLD",
         }
 
-    memory = EditionMemory()
-    state = memory.status(edition_id)
-
     if newspaper_delivery_already_sent(
         edition_id
     ):
@@ -440,32 +437,11 @@ def run_mobile_telegram_release(
         "TIME:",
         resolved["edition_time"],
     )
-    print(
-        "MEMORY STATUS:",
-        state,
-    )
-
-    if state == RUNNING:
-        return {
-            "status": "SKIPPED",
-            "edition_id": edition_id,
-            "reason": "EDITION_RUNNING",
-        }
-
     edition = _load_saved_edition(
         edition_id
     )
 
     if edition is None:
-        if state == COMPLETED:
-            return {
-                "status": "FAILED",
-                "edition_id": edition_id,
-                "reason": (
-                    "COMPLETED_EDITION_ARCHIVE_MISSING"
-                ),
-            }
-
         if dry_run:
             return {
                 "status": "DRY_RUN",
@@ -698,6 +674,113 @@ def run_mobile_telegram_release(
         "page_count": len(pages),
         "delivery": delivery,
     }
+
+
+
+def run_mobile_telegram_release(
+    *,
+    current_time: datetime | None = None,
+    resolved: dict | None = None,
+    language: str = "en",
+    timeout: int = 20,
+    dry_run: bool = False,
+) -> dict:
+    """
+    Run one release with an atomic persistent execution reservation.
+
+    Dry runs never mutate execution state. A successful Telegram delivery
+    is committed as COMPLETED; every unsuccessful attempt is marked FAILED
+    so the next watchdog invocation can retry it.
+    """
+    current_time = current_time if current_time is not None else _now()
+    if resolved is None:
+        resolved = resolve_edition_slot(current_time, language=language)
+
+    edition_id = resolved["edition_id"]
+    slot_time = _edition_slot_datetime(resolved)
+    age_hours = (
+        current_time.astimezone(TIMEZONE) - slot_time
+    ).total_seconds() / 3600
+
+    if age_hours < 0:
+        return {
+            "status": "SKIPPED",
+            "edition_id": edition_id,
+            "reason": "SLOT_NOT_ACTIVE",
+        }
+    if age_hours > MAX_CATCHUP_HOURS:
+        return {
+            "status": "SKIPPED",
+            "edition_id": edition_id,
+            "reason": "SLOT_TOO_OLD",
+        }
+
+    if dry_run:
+        return _run_mobile_telegram_release(
+            current_time=current_time,
+            resolved=resolved,
+            language=language,
+            timeout=timeout,
+            dry_run=True,
+        )
+
+    memory = EditionMemory()
+    try:
+        state = memory.status(edition_id)
+
+        # The delivery log is authoritative if Telegram accepted the
+        # complete edition but the process stopped before memory.complete().
+        if newspaper_delivery_already_sent(edition_id):
+            if state != COMPLETED:
+                if state is None or state == "FAILED":
+                    memory.start(edition_id)
+                memory.complete(edition_id)
+            return {
+                "status": "SKIPPED",
+                "edition_id": edition_id,
+                "reason": "ALREADY_SENT",
+            }
+
+        if state == COMPLETED:
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "COMPLETED_BUT_DELIVERY_NOT_RECORDED",
+            }
+
+        if not memory.start(edition_id):
+            return {
+                "status": "SKIPPED",
+                "edition_id": edition_id,
+                "reason": "EDITION_RUNNING",
+            }
+
+        try:
+            result = _run_mobile_telegram_release(
+                current_time=current_time,
+                resolved=resolved,
+                language=language,
+                timeout=timeout,
+                dry_run=False,
+            )
+        except Exception:
+            memory.fail(edition_id)
+            raise
+
+        if (
+            result.get("status") == "SENT"
+            or (
+                result.get("status") == "SKIPPED"
+                and result.get("reason") == "ALREADY_SENT"
+            )
+        ):
+            memory.complete(edition_id)
+        else:
+            memory.fail(edition_id)
+
+        return result
+    finally:
+        memory.close()
 
 
 def run_mobile_telegram_watchdog(
