@@ -87,9 +87,10 @@ def get_due_edition_slots(
     """
     Return publication slots that are already due.
 
-    The watchdog considers the current day and, before the first
-    daily slot, the previous day's final slot. Future slots are
-    excluded. Results are returned in chronological order.
+    The watchdog considers due slots for the current day and also
+    the previous day's final slot while it remains inside the configured
+    catch-up window. Future and expired slots are excluded. Results are
+    returned in chronological order.
     """
     from datetime import timedelta
 
@@ -115,18 +116,21 @@ def get_due_edition_slots(
             )
             candidates.append(resolved)
 
-    if current_time.hour < 7:
-        previous_date = (
-            current_time.date() - timedelta(days=1)
-        )
+    previous_date = current_time.date() - timedelta(days=1)
+    previous_evening = datetime.fromisoformat(
+        f"{previous_date}T20:00"
+    ).replace(tzinfo=TIMEZONE)
+    previous_slot_age = (
+        current_time - previous_evening
+    ).total_seconds() / 3600
 
+    # Keep the prior evening edition eligible for the full catch-up
+    # window, including the hour after today's 07:00 slot begins.
+    if 0 <= previous_slot_age <= MAX_CATCHUP_HOURS:
         resolved = resolve_edition_slot(
-            datetime.fromisoformat(
-                f"{previous_date}T20:00"
-            ).replace(tzinfo=TIMEZONE),
+            previous_evening,
             language=language,
         )
-
         candidates.insert(0, resolved)
 
     unique = {}
