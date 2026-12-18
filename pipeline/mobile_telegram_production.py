@@ -287,20 +287,13 @@ def _retry_photo_transport(
     caption="",
 ):
     """
-    Retry explicit Telegram rate limits and transient HTTP 5xx responses.
+    Retry only explicit Telegram rate limits (HTTP 429).
 
-    Network timeouts are deliberately not retried: Telegram may have
-    accepted the upload before the client lost the response, and retrying
-    such an ambiguous result could publish a duplicate page.
+    HTTP 5xx responses and network failures are not retried because the
+    server may have accepted the upload before the response was lost.
+    The caller records those outcomes as UNKNOWN for operator review.
     """
     max_attempts = 5
-    retryable_http_errors = (
-        "Telegram HTTP 500",
-        "Telegram HTTP 502",
-        "Telegram HTTP 503",
-        "Telegram HTTP 504",
-    )
-
     for attempt in range(1, max_attempts + 1):
         response = _telegram_send_photo(
             chat_id=chat_id,
@@ -337,7 +330,6 @@ def _retry_photo_transport(
         retryable = (
             retry_after is not None
             or error.startswith("Telegram HTTP 429")
-            or any(error.startswith(item) for item in retryable_http_errors)
         )
 
         if not retryable or attempt >= max_attempts:
