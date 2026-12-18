@@ -347,3 +347,36 @@ def test_process_interruption_after_request_start_requires_manual_review(tmp_pat
     assert retry["status"] == "REVIEW_REQUIRED"
     assert len(calls) == 1
     log.close()
+
+
+
+def test_http_408_outcome_is_ambiguous(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1900"
+    manifest = approved_manifest(tmp_path, edition_id)
+    log = SQLiteEditionDeliveryLog(":memory:")
+    page = tmp_path / "request-timeout-page-01.png"
+    page.write_bytes(b"png")
+    calls = []
+
+    first = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=lambda **kwargs: calls.append(kwargs) or {
+            "ok": False, "error": "Telegram HTTP 408"
+        },
+        chat_id="@aroundthemain", log=log,
+    )
+    assert first["status"] == "FAILED"
+    assert log.page_status(
+        {"edition_id": edition_id}, TELEGRAM_NEWSPAPER, 1
+    ) == "UNKNOWN"
+
+    second = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=lambda **kwargs: calls.append(kwargs) or {
+            "ok": True, "result": {"message_id": 1002}
+        },
+        chat_id="@aroundthemain", log=log,
+    )
+    assert second["status"] == "REVIEW_REQUIRED"
+    assert len(calls) == 1
+    log.close()
