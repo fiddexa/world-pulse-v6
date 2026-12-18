@@ -278,6 +278,43 @@ class SQLiteEditionDeliveryLog:
         ).fetchone()
         return row[0] if row is not None else None
 
+    def claim_page_attempt(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+    ) -> bool:
+        """Atomically claim a page for one sender only.
+
+        A missing page or an operator-confirmed NOT_SENT page may be claimed.
+        SENT and UNKNOWN pages are never overwritten by a new attempt.
+        """
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, NULL, 'UNKNOWN')
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                status = 'UNKNOWN',
+                message_id = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE edition_delivery_pages.status = 'NOT_SENT'
+            """,
+            (fingerprint, channel, int(page_number)),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
     def record_page_uncertain(self, edition_publication: Any, channel: Any, page_number: int) -> bool:
         fingerprint = edition_fingerprint(edition_publication)
         if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
