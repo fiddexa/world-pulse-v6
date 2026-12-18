@@ -222,3 +222,56 @@ def test_ambiguous_page_outcome_is_not_resent_automatically(tmp_path):
     assert second["reason"] == "PAGE_DELIVERY_OUTCOME_UNKNOWN"
     assert len(calls) == 1
     log.close()
+
+
+def test_operator_can_resolve_unknown_page_as_sent(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1400"
+    log = SQLiteEditionDeliveryLog(":memory:")
+    identity = {"edition_id": edition_id}
+    assert log.record_page_uncertain(identity, TELEGRAM_NEWSPAPER, 2)
+
+    assert log.resolve_page_uncertain(
+        identity,
+        TELEGRAM_NEWSPAPER,
+        2,
+        delivered=True,
+        message_id=456,
+    )
+    assert log.page_status(identity, TELEGRAM_NEWSPAPER, 2) == "SENT"
+    assert log.page_has_been_sent(identity, TELEGRAM_NEWSPAPER, 2)
+    assert not log.resolve_page_uncertain(
+        identity,
+        TELEGRAM_NEWSPAPER,
+        2,
+        delivered=False,
+    )
+    log.close()
+
+
+def test_operator_can_resolve_unknown_page_as_not_sent(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1500"
+    log = SQLiteEditionDeliveryLog(":memory:")
+    identity = {"edition_id": edition_id}
+    assert log.record_page_uncertain(identity, TELEGRAM_NEWSPAPER, 3)
+
+    assert log.resolve_page_uncertain(
+        identity,
+        TELEGRAM_NEWSPAPER,
+        3,
+        delivered=False,
+    )
+    assert log.page_status(identity, TELEGRAM_NEWSPAPER, 3) == "NOT_SENT"
+    assert not log.page_has_been_sent(identity, TELEGRAM_NEWSPAPER, 3)
+    log.close()
+
+
+def test_unknown_page_cannot_be_resolved_without_unknown_state():
+    log = SQLiteEditionDeliveryLog(":memory:")
+    identity = {"edition_id": "AROUND-THE-MAIN-EN-2026-09-14-1600"}
+    assert not log.resolve_page_uncertain(
+        identity,
+        TELEGRAM_NEWSPAPER,
+        1,
+        delivered=True,
+    )
+    log.close()
