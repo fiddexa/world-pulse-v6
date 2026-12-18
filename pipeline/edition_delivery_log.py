@@ -288,6 +288,53 @@ class SQLiteEditionDeliveryLog:
         )
         self._connection.commit()
         return True
+    def resolve_page_uncertain(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+        *,
+        delivered: bool,
+        message_id: int | None = None,
+    ) -> bool:
+        """
+        Resolve an UNKNOWN page only after an operator checks the channel.
+
+        delivered=True marks the page SENT; delivered=False marks it
+        NOT_SENT so the next normal release attempt may send it.
+        """
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+            or not isinstance(delivered, bool)
+        ):
+            return False
+
+        new_status = SENT if delivered else "NOT_SENT"
+        cursor = self._connection.execute(
+            """
+            UPDATE edition_delivery_pages
+            SET status = ?,
+                message_id = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE fingerprint = ?
+              AND channel = ?
+              AND page_number = ?
+              AND status = 'UNKNOWN'
+            """,
+            (
+                new_status,
+                message_id if delivered else None,
+                fingerprint,
+                channel,
+                int(page_number),
+            ),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
     def record_page_sent(
         self,
         edition_publication: Any,
