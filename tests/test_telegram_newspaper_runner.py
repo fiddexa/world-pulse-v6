@@ -141,7 +141,7 @@ def test_newspaper_delivery_resumes_after_last_confirmed_page(tmp_path):
     def fail_on_second_page(*, chat_id, photo_path, caption):
         first_calls.append(Path(photo_path).name)
         if len(first_calls) == 2:
-            return {"ok": False, "error": "Telegram HTTP 500"}
+            return {"ok": False, "error": "Telegram HTTP 400"}
         return {
             "ok": True,
             "result": {"message_id": 200 + len(first_calls)},
@@ -274,4 +274,37 @@ def test_unknown_page_cannot_be_resolved_without_unknown_state():
         1,
         delivered=True,
     )
+    log.close()
+
+
+def test_http_5xx_outcome_is_not_retried_automatically(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1700"
+    manifest = approved_manifest(tmp_path, edition_id)
+    log = SQLiteEditionDeliveryLog(":memory:")
+    page = tmp_path / "server-error-page-01.png"
+    page.write_bytes(b"png")
+    calls = []
+
+    def server_error(**kwargs):
+        calls.append(kwargs)
+        return {"ok": False, "error": "Telegram HTTP 500"}
+
+    first = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=server_error, chat_id="@aroundthemain", log=log,
+    )
+    assert first["status"] == "FAILED"
+    assert log.page_status(
+        {"edition_id": edition_id}, TELEGRAM_NEWSPAPER, 1
+    ) == "UNKNOWN"
+
+    second = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=lambda **kwargs: calls.append(kwargs) or {
+            "ok": True, "result": {"message_id": 888}
+        },
+        chat_id="@aroundthemain", log=log,
+    )
+    assert second["status"] == "REVIEW_REQUIRED"
+    assert len(calls) == 1
     log.close()
