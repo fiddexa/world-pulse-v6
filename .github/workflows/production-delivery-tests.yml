@@ -39,3 +39,4 @@ jobs:
           tests/test_telegram_newspaper_runner.py
           tests/test_mobile_telegram_state.py
           tests/test_mobile_telegram_watchdog.py
+          tests/test_telegram_retry.py
