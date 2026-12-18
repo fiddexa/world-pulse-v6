@@ -294,6 +294,20 @@ def publish_edition_newspaper_to_telegram(
                 "already_sent_page_numbers": skipped_pages,
             }
 
+        # Persist an in-flight marker BEFORE the network request. If the
+        # process is terminated after Telegram accepts the upload but before
+        # the success record is committed, the next run must stop for review
+        # rather than blindly sending a possible duplicate.
+        if not log.record_page_uncertain(
+            identity, TELEGRAM_NEWSPAPER, index
+        ):
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "PAGE_ATTEMPT_STATE_NOT_SAVED",
+                "page_number": index,
+            }
+
         # Telegram publication is image-only.
         # No caption/text block is attached below the newspaper page.
         response = transport(
@@ -307,14 +321,19 @@ def publish_edition_newspaper_to_telegram(
             and response.get("ok") is True
         ):
             error_text = str(response.get("error", "")) if isinstance(response, dict) else "Invalid Telegram transport response"
-            if _delivery_outcome_is_ambiguous(error_text):
-                if not log.record_page_uncertain(
-                    identity, TELEGRAM_NEWSPAPER, index
+            if not _delivery_outcome_is_ambiguous(error_text):
+                # A definitive Telegram 4xx rejection proves that this
+                # page was not accepted; allow a later attempt to resume.
+                if not log.resolve_page_uncertain(
+                    identity,
+                    TELEGRAM_NEWSPAPER,
+                    index,
+                    delivered=False,
                 ):
                     return {
                         "status": "FAILED",
                         "edition_id": edition_id,
-                        "reason": "DELIVERY_STATE_NOT_SAVED",
+                        "reason": "PAGE_REJECTION_STATE_NOT_SAVED",
                         "page_number": index,
                         "response": response,
                     }
