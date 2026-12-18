@@ -158,6 +158,18 @@ def _telegram_send_photo(
         }
 
 
+
+def _delivery_outcome_is_ambiguous(error: str) -> bool:
+    """Return True when the Telegram response cannot prove non-delivery."""
+    if not error.startswith("Telegram HTTP "):
+        return True
+    try:
+        status_code = int(error.split()[-1])
+    except (TypeError, ValueError):
+        return True
+    return 500 <= status_code <= 599
+
+
 def publish_edition_newspaper_to_telegram(
     edition_id: str,
     page_paths,
@@ -295,10 +307,17 @@ def publish_edition_newspaper_to_telegram(
             and response.get("ok") is True
         ):
             error_text = str(response.get("error", "")) if isinstance(response, dict) else "Invalid Telegram transport response"
-            if not error_text.startswith("Telegram HTTP "):
-                log.record_page_uncertain(
+            if _delivery_outcome_is_ambiguous(error_text):
+                if not log.record_page_uncertain(
                     identity, TELEGRAM_NEWSPAPER, index
-                )
+                ):
+                    return {
+                        "status": "FAILED",
+                        "edition_id": edition_id,
+                        "reason": "DELIVERY_STATE_NOT_SAVED",
+                        "page_number": index,
+                        "response": response,
+                    }
             log.record_failed(
                 identity,
                 TELEGRAM_NEWSPAPER,
