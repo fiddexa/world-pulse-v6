@@ -126,6 +126,7 @@ def test_newspaper_delivery_fails_without_pages(tmp_path):
 
 
 def test_newspaper_delivery_resumes_after_last_confirmed_page(tmp_path):
+    """Resume after a definitive rejection; ambiguous 5xx is covered separately."""
     edition_id = "AROUND-THE-MAIN-EN-2026-09-14-0700"
     manifest = approved_manifest(tmp_path, edition_id)
     log = SQLiteEditionDeliveryLog(":memory:")
