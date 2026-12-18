@@ -167,7 +167,7 @@ def _delivery_outcome_is_ambiguous(error: str) -> bool:
         status_code = int(error.split()[-1])
     except (TypeError, ValueError):
         return True
-    return 500 <= status_code <= 599
+    return status_code == 408 or 500 <= status_code <= 599
 
 
 def publish_edition_newspaper_to_telegram(
