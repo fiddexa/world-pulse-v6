@@ -151,3 +151,12 @@ def test_different_editions_are_independent(tmp_path):
     assert memory.status(second) == RUNNING
 
     memory.close()
+
+
+def test_failed_edition_can_be_restarted(tmp_path):
+    memory = EditionMemory(tmp_path / "editions.sqlite3")
+    assert memory.start(EDITION_ID) is True
+    assert memory.fail(EDITION_ID) is True
+    assert memory.start(EDITION_ID) is True
+    assert memory.status(EDITION_ID) == RUNNING
+    memory.close()
