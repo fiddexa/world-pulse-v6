@@ -259,17 +259,25 @@ def publish_edition_newspaper_to_telegram(
         }
 
     message_ids = []
+    sent_pages = []
+    skipped_pages = []
     total = len(pages)
 
     for index, page in enumerate(pages, start=1):
+        if log.page_has_been_sent(
+            identity,
+            TELEGRAM_NEWSPAPER,
+            index,
+        ):
+            skipped_pages.append(index)
+            continue
+
         # Telegram publication is image-only.
         # No caption/text block is attached below the newspaper page.
-        caption = ""
-
         response = transport(
             chat_id=chat_id,
             photo_path=str(page),
-            caption=caption,
+            caption="",
         )
 
         if not (
@@ -286,8 +294,10 @@ def publish_edition_newspaper_to_telegram(
                 "edition_id": edition_id,
                 "reason": "TELEGRAM_API_ERROR",
                 "page_number": index,
-                "pages_sent": len(message_ids),
+                "pages_sent": len(sent_pages) + len(skipped_pages),
                 "pages_total": total,
+                "sent_page_numbers": sent_pages,
+                "already_sent_page_numbers": skipped_pages,
                 "response": response,
             }
 
@@ -298,6 +308,21 @@ def publish_edition_newspaper_to_telegram(
             else None
         )
         message_ids.append(message_id)
+
+        if not log.record_page_sent(
+            identity,
+            TELEGRAM_NEWSPAPER,
+            index,
+            message_id,
+        ):
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "PAGE_DELIVERY_STATE_NOT_SAVED",
+                "page_number": index,
+                "message_id": message_id,
+            }
+        sent_pages.append(index)
 
     log.record_sent(
         identity,
