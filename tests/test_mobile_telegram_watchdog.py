@@ -295,3 +295,45 @@ def test_watchdog_catches_up_multiple_missed_slots(monkeypatch):
         "AROUND-THE-MAIN-EN-2026-09-16-0700",
         "AROUND-THE-MAIN-EN-2026-09-16-1300",
     ]
+
+
+
+def test_watchdog_keeps_previous_evening_slot_after_0700_within_catchup_window():
+    now = datetime(
+        2026,
+        9,
+        17,
+        7,
+        30,
+        tzinfo=TZ,
+    )
+
+    slots = get_due_edition_slots(now)
+
+    assert [
+        (item["edition_date"], item["edition_time"])
+        for item in slots
+    ] == [
+        ("2026-09-16", "20:00"),
+        ("2026-09-17", "07:00"),
+    ]
+
+
+def test_watchdog_expires_previous_evening_slot_after_catchup_window():
+    now = datetime(
+        2026,
+        9,
+        17,
+        8,
+        1,
+        tzinfo=TZ,
+    )
+
+    slots = get_due_edition_slots(now)
+
+    assert [
+        (item["edition_date"], item["edition_time"])
+        for item in slots
+    ] == [
+        ("2026-09-17", "07:00"),
+    ]
