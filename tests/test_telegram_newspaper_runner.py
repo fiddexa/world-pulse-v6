@@ -122,3 +122,73 @@ def test_newspaper_delivery_fails_without_pages(tmp_path):
     assert result["reason"] == "NO_NEWSPAPER_PAGES"
 
     log.close()
+
+
+
+def test_newspaper_delivery_resumes_after_last_confirmed_page(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-0700"
+    manifest = approved_manifest(tmp_path, edition_id)
+    log = SQLiteEditionDeliveryLog(":memory:")
+
+    pages = []
+    for number in (1, 2, 3):
+        path = tmp_path / f"resume-page-{number:02d}.png"
+        path.write_bytes(b"png")
+        pages.append(path)
+
+    first_calls = []
+
+    def fail_on_second_page(*, chat_id, photo_path, caption):
+        first_calls.append(Path(photo_path).name)
+        if len(first_calls) == 2:
+            return {"ok": False, "error": "Telegram HTTP 500"}
+        return {
+            "ok": True,
+            "result": {"message_id": 200 + len(first_calls)},
+        }
+
+    first = publish_edition_newspaper_to_telegram(
+        edition_id,
+        pages,
+        approval_manifest_path=manifest,
+        transport=fail_on_second_page,
+        chat_id="@aroundthemain",
+        log=log,
+    )
+
+    assert first["status"] == "FAILED"
+    assert first["page_number"] == 2
+    assert log.page_has_been_sent(
+        {"edition_id": edition_id},
+        TELEGRAM_NEWSPAPER,
+        1,
+    )
+
+    retry_calls = []
+
+    def finish_remaining_pages(*, chat_id, photo_path, caption):
+        retry_calls.append(Path(photo_path).name)
+        return {
+            "ok": True,
+            "result": {"message_id": 300 + len(retry_calls)},
+        }
+
+    second = publish_edition_newspaper_to_telegram(
+        edition_id,
+        pages,
+        approval_manifest_path=manifest,
+        transport=finish_remaining_pages,
+        chat_id="@aroundthemain",
+        log=log,
+    )
+
+    assert second["status"] == "SENT"
+    assert retry_calls == [
+        "resume-page-02.png",
+        "resume-page-03.png",
+    ]
+    assert log.has_been_sent(
+        {"edition_id": edition_id},
+        TELEGRAM_NEWSPAPER,
+    )
+    log.close()
