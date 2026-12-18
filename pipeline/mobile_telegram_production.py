@@ -286,12 +286,22 @@ def _retry_photo_transport(
     photo_path,
     caption="",
 ):
-    max_attempts = 6
+    """
+    Retry explicit Telegram rate limits and transient HTTP 5xx responses.
 
-    for attempt in range(
-        1,
-        max_attempts + 1,
-    ):
+    Network timeouts are deliberately not retried: Telegram may have
+    accepted the upload before the client lost the response, and retrying
+    such an ambiguous result could publish a duplicate page.
+    """
+    max_attempts = 5
+    retryable_http_errors = (
+        "Telegram HTTP 500",
+        "Telegram HTTP 502",
+        "Telegram HTTP 503",
+        "Telegram HTTP 504",
+    )
+
+    for attempt in range(1, max_attempts + 1):
         response = _telegram_send_photo(
             chat_id=chat_id,
             photo_path=photo_path,
@@ -304,43 +314,53 @@ def _retry_photo_transport(
         ):
             return response
 
+        raw = (
+            response.get("response", "")
+            if isinstance(response, dict)
+            else ""
+        )
         retry_after = None
+        if isinstance(raw, str) and raw:
+            try:
+                payload = json.loads(raw)
+                retry_after = (
+                    payload.get("parameters", {}).get("retry_after")
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                retry_after = None
 
-        if isinstance(response, dict):
-            raw = response.get("response")
+        error = (
+            str(response.get("error", ""))
+            if isinstance(response, dict)
+            else ""
+        )
+        retryable = (
+            retry_after is not None
+            or any(error.startswith(item) for item in retryable_http_errors)
+        )
 
-            if isinstance(raw, str):
-                try:
-                    payload = json.loads(raw)
-                    retry_after = (
-                        payload
-                        .get("parameters", {})
-                        .get("retry_after")
-                    )
-                except Exception:
-                    retry_after = None
+        if not retryable or attempt >= max_attempts:
+            return response
 
         if retry_after is not None:
-            wait_seconds = (
-                int(retry_after) + 2
-            )
+            try:
+                wait_seconds = max(1, int(retry_after)) + 1
+            except (TypeError, ValueError):
+                wait_seconds = min(60, 2 ** attempt)
+        else:
+            wait_seconds = min(60, 2 ** attempt)
 
-            print(
-                "Telegram 429:",
-                f"waiting {wait_seconds}s",
-                f"(attempt {attempt}/{max_attempts})",
-            )
-
-            time.sleep(wait_seconds)
-            continue
-
-        return response
+        print(
+            "Telegram transient error:",
+            error or "rate limited",
+            f"waiting {wait_seconds}s",
+            f"(attempt {attempt}/{max_attempts})",
+        )
+        time.sleep(wait_seconds)
 
     return {
         "ok": False,
-        "error": (
-            "TELEGRAM_RETRY_LIMIT_EXCEEDED"
-        ),
+        "error": "TELEGRAM_RETRY_LIMIT_EXCEEDED",
     }
 
 
