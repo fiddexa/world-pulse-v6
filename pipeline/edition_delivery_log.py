@@ -319,12 +319,22 @@ class SQLiteEditionDeliveryLog:
         fingerprint = edition_fingerprint(edition_publication)
         if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
             return False
-        self._connection.execute(
-            "INSERT INTO edition_delivery_pages (fingerprint, channel, page_number, message_id, status) VALUES (?, ?, ?, NULL, 'UNKNOWN') ON CONFLICT(fingerprint, channel, page_number) DO UPDATE SET status = 'UNKNOWN', updated_at = CURRENT_TIMESTAMP",
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, NULL, 'UNKNOWN')
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                status = 'UNKNOWN',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE edition_delivery_pages.status IN ('NOT_SENT', 'UNKNOWN')
+            """,
             (fingerprint, channel, int(page_number)),
         )
         self._connection.commit()
-        return True
+        return cursor.rowcount == 1
     def resolve_page_uncertain(
         self,
         edition_publication: Any,
