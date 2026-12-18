@@ -90,6 +90,20 @@ class SQLiteEditionDeliveryLog:
             """
         )
 
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS edition_delivery_pages (
+                fingerprint TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                page_number INTEGER NOT NULL,
+                message_id INTEGER,
+                status TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (fingerprint, channel, page_number)
+            )
+            """
+        )
+
         self._connection.commit()
 
     @staticmethod
@@ -227,6 +241,64 @@ class SQLiteEditionDeliveryLog:
             return None
 
         return row[0]
+
+    def page_has_been_sent(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+    ) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        row = self._connection.execute(
+            """
+            SELECT status
+            FROM edition_delivery_pages
+            WHERE fingerprint = ?
+              AND channel = ?
+              AND page_number = ?
+            """,
+            (fingerprint, channel, int(page_number)),
+        ).fetchone()
+        return row is not None and row[0] == SENT
+
+    def record_page_sent(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+        message_id: int | None = None,
+    ) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                message_id = excluded.message_id,
+                status = excluded.status,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (fingerprint, channel, int(page_number), message_id, SENT),
+        )
+        self._connection.commit()
+        return True
 
     def clear(self) -> None:
         self._connection.execute(
