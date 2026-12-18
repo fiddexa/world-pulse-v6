@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/reliable-production-delivery
+      - fix/telegram-edition-recovery-v2
   pull_request:
     branches:
       - main
