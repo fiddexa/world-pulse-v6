@@ -19,6 +19,9 @@ COMPLETED = "COMPLETED"
 FAILED = "FAILED"
 
 
+RUNNING_STALE_MINUTES = 180
+
+
 VALID_STATUSES = {
     RUNNING,
     COMPLETED,
@@ -119,7 +122,9 @@ class EditionMemory:
         """
         Mark an edition as RUNNING.
 
-        Returns False when the edition already has a state.
+        A FAILED edition can be retried. A RUNNING reservation older
+        than RUNNING_STALE_MINUTES can be reclaimed after a crashed
+        worker; the atomic upsert prevents simultaneous claims.
         """
 
         if not self._valid_edition_id(edition_id):
@@ -138,8 +143,16 @@ class EditionMemory:
                 created_at = CURRENT_TIMESTAMP,
                 completed_at = NULL
             WHERE edition_memory.status = ?
+               OR (
+                    edition_memory.status = ?
+                    AND edition_memory.created_at <
+                        datetime('now', ?)
+               )
             """,
-            (edition_id, RUNNING, FAILED),
+            (
+                edition_id, RUNNING, FAILED, RUNNING,
+                f"-{RUNNING_STALE_MINUTES} minutes",
+            ),
         )
         self._connection.commit()
         return cursor.rowcount > 0
