@@ -268,6 +268,26 @@ class SQLiteEditionDeliveryLog:
         ).fetchone()
         return row is not None and row[0] == SENT
 
+    def page_status(self, edition_publication: Any, channel: Any, page_number: int) -> str | None:
+        fingerprint = edition_fingerprint(edition_publication)
+        if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
+            return None
+        row = self._connection.execute(
+            "SELECT status FROM edition_delivery_pages WHERE fingerprint = ? AND channel = ? AND page_number = ?",
+            (fingerprint, channel, int(page_number)),
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def record_page_uncertain(self, edition_publication: Any, channel: Any, page_number: int) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
+            return False
+        self._connection.execute(
+            "INSERT INTO edition_delivery_pages (fingerprint, channel, page_number, message_id, status) VALUES (?, ?, ?, NULL, 'UNKNOWN') ON CONFLICT(fingerprint, channel, page_number) DO UPDATE SET status = 'UNKNOWN', updated_at = CURRENT_TIMESTAMP",
+            (fingerprint, channel, int(page_number)),
+        )
+        self._connection.commit()
+        return True
     def record_page_sent(
         self,
         edition_publication: Any,
