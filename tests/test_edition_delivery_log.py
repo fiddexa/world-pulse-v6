@@ -161,3 +161,34 @@ def test_invalid_channel_is_rejected(tmp_path):
     ) is None
 
     log.close()
+
+
+def test_claim_page_attempt_is_atomic_and_does_not_overwrite_sent(tmp_path):
+    path = tmp_path / "claim.sqlite3"
+    first = SQLiteEditionDeliveryLog(path)
+    second = SQLiteEditionDeliveryLog(path)
+    identity = edition()
+
+    assert first.claim_page_attempt(identity, TELEGRAM, 1)
+    assert not second.claim_page_attempt(identity, TELEGRAM, 1)
+    assert first.record_page_sent(identity, TELEGRAM, 1, 77)
+    assert not second.claim_page_attempt(identity, TELEGRAM, 1)
+    assert first.page_status(identity, TELEGRAM, 1) == SENT
+
+    first.close()
+    second.close()
+
+
+def test_claim_page_attempt_allows_only_operator_confirmed_not_sent(tmp_path):
+    log = SQLiteEditionDeliveryLog(tmp_path / "claim-not-sent.sqlite3")
+    identity = edition()
+
+    assert log.record_page_uncertain(identity, TELEGRAM, 2)
+    assert log.resolve_page_uncertain(
+        identity, TELEGRAM, 2, delivered=False
+    )
+    assert log.claim_page_attempt(identity, TELEGRAM, 2)
+    assert not log.claim_page_attempt(identity, TELEGRAM, 2)
+    assert log.page_status(identity, TELEGRAM, 2) == "UNKNOWN"
+
+    log.close()
