@@ -192,3 +192,33 @@ def test_newspaper_delivery_resumes_after_last_confirmed_page(tmp_path):
         TELEGRAM_NEWSPAPER,
     )
     log.close()
+
+
+def test_ambiguous_page_outcome_is_not_resent_automatically(tmp_path):
+    edition_id = "AROUND-THE-MAIN-EN-2026-09-14-1300"
+    manifest = approved_manifest(tmp_path, edition_id)
+    log = SQLiteEditionDeliveryLog(":memory:")
+    page = tmp_path / "ambiguous-page-01.png"
+    page.write_bytes(b"png")
+    calls = []
+
+    def connection_lost(**kwargs):
+        calls.append(kwargs)
+        return {"ok": False, "error": "Remote end closed connection without response"}
+
+    first = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=connection_lost, chat_id="@aroundthemain", log=log,
+    )
+    assert first["status"] == "FAILED"
+    assert log.page_status({"edition_id": edition_id}, TELEGRAM_NEWSPAPER, 1) == "UNKNOWN"
+
+    second = publish_edition_newspaper_to_telegram(
+        edition_id, [page], approval_manifest_path=manifest,
+        transport=lambda **kwargs: calls.append(kwargs) or {"ok": True, "result": {"message_id": 999}},
+        chat_id="@aroundthemain", log=log,
+    )
+    assert second["status"] == "REVIEW_REQUIRED"
+    assert second["reason"] == "PAGE_DELIVERY_OUTCOME_UNKNOWN"
+    assert len(calls) == 1
+    log.close()
