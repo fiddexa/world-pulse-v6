@@ -41,6 +41,7 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Restore production state
+        id: restore_state
         shell: bash
         run: |
           set -euo pipefail
@@ -55,7 +56,10 @@ jobs:
             "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             /tmp/around-the-main-production-state
 
-          mkdir -p data data/editions
+          mkdir -p \
+            data/editions \
+            data/newspaper \
+            data/previews/mobile-production
 
           for file in \
             edition_counter.json \
@@ -70,11 +74,19 @@ jobs:
             fi
           done
 
-          if [ -d "/tmp/around-the-main-production-state/data/editions" ]; then
-            cp -a \
-              /tmp/around-the-main-production-state/data/editions/. \
-              data/editions/
-          fi
+          for directory in \
+            editions \
+            newspaper \
+            previews/mobile-production
+          do
+            source="/tmp/around-the-main-production-state/data/$directory"
+            target="data/$directory"
+
+            if [ -d "$source" ]; then
+              mkdir -p "$target"
+              cp -a "$source/." "$target/"
+            fi
+          done
 
       - name: Run Mobile Telegram release
         id: release
@@ -105,14 +117,14 @@ jobs:
           PY
 
       - name: Save production state
-        if: steps.release.outcome == 'success'
+        if: always() && steps.restore_state.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
 
           STATE=/tmp/around-the-main-production-state
 
-          mkdir -p "$STATE/data" "$STATE/data/editions"
+          mkdir -p "$STATE/data"
 
           for file in \
             edition_counter.json \
@@ -125,14 +137,20 @@ jobs:
             fi
           done
 
-          rm -rf "$STATE/data/editions"
-          mkdir -p "$STATE/data/editions"
+          for directory in \
+            editions \
+            newspaper \
+            previews/mobile-production
+          do
+            source="data/$directory"
+            target="$STATE/data/$directory"
 
-          if [ -d "data/editions" ]; then
-            cp -a \
-              data/editions/. \
-              "$STATE/data/editions/"
-          fi
+            if [ -d "$source" ]; then
+              rm -rf "$target"
+              mkdir -p "$target"
+              cp -a "$source/." "$target/"
+            fi
+          done
 
           git -C "$STATE" config user.name "github-actions[bot]"
           git -C "$STATE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"

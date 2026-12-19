@@ -90,6 +90,20 @@ class SQLiteEditionDeliveryLog:
             """
         )
 
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS edition_delivery_pages (
+                fingerprint TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                page_number INTEGER NOT NULL,
+                message_id INTEGER,
+                status TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (fingerprint, channel, page_number)
+            )
+            """
+        )
+
         self._connection.commit()
 
     @staticmethod
@@ -227,6 +241,178 @@ class SQLiteEditionDeliveryLog:
             return None
 
         return row[0]
+
+    def page_has_been_sent(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+    ) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        row = self._connection.execute(
+            """
+            SELECT status
+            FROM edition_delivery_pages
+            WHERE fingerprint = ?
+              AND channel = ?
+              AND page_number = ?
+            """,
+            (fingerprint, channel, int(page_number)),
+        ).fetchone()
+        return row is not None and row[0] == SENT
+
+    def page_status(self, edition_publication: Any, channel: Any, page_number: int) -> str | None:
+        fingerprint = edition_fingerprint(edition_publication)
+        if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
+            return None
+        row = self._connection.execute(
+            "SELECT status FROM edition_delivery_pages WHERE fingerprint = ? AND channel = ? AND page_number = ?",
+            (fingerprint, channel, int(page_number)),
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def claim_page_attempt(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+    ) -> bool:
+        """Atomically claim a page for one sender only.
+
+        A missing page or an operator-confirmed NOT_SENT page may be claimed.
+        SENT and UNKNOWN pages are never overwritten by a new attempt.
+        """
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, NULL, 'UNKNOWN')
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                status = 'UNKNOWN',
+                message_id = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE edition_delivery_pages.status = 'NOT_SENT'
+            """,
+            (fingerprint, channel, int(page_number)),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
+    def record_page_uncertain(self, edition_publication: Any, channel: Any, page_number: int) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if not fingerprint or not self._valid_channel(channel) or int(page_number) < 1:
+            return False
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, NULL, 'UNKNOWN')
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                status = 'UNKNOWN',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE edition_delivery_pages.status IN ('NOT_SENT', 'UNKNOWN')
+            """,
+            (fingerprint, channel, int(page_number)),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+    def resolve_page_uncertain(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+        *,
+        delivered: bool,
+        message_id: int | None = None,
+    ) -> bool:
+        """
+        Resolve an UNKNOWN page only after an operator checks the channel.
+
+        delivered=True marks the page SENT; delivered=False marks it
+        NOT_SENT so the next normal release attempt may send it.
+        """
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+            or not isinstance(delivered, bool)
+        ):
+            return False
+
+        new_status = SENT if delivered else "NOT_SENT"
+        cursor = self._connection.execute(
+            """
+            UPDATE edition_delivery_pages
+            SET status = ?,
+                message_id = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE fingerprint = ?
+              AND channel = ?
+              AND page_number = ?
+              AND status = 'UNKNOWN'
+            """,
+            (
+                new_status,
+                message_id if delivered else None,
+                fingerprint,
+                channel,
+                int(page_number),
+            ),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
+    def record_page_sent(
+        self,
+        edition_publication: Any,
+        channel: Any,
+        page_number: int,
+        message_id: int | None = None,
+    ) -> bool:
+        fingerprint = edition_fingerprint(edition_publication)
+        if (
+            not fingerprint
+            or not self._valid_channel(channel)
+            or int(page_number) < 1
+        ):
+            return False
+
+        self._connection.execute(
+            """
+            INSERT INTO edition_delivery_pages (
+                fingerprint, channel, page_number, message_id, status
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(fingerprint, channel, page_number)
+            DO UPDATE SET
+                message_id = excluded.message_id,
+                status = excluded.status,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (fingerprint, channel, int(page_number), message_id, SENT),
+        )
+        self._connection.commit()
+        return True
 
     def clear(self) -> None:
         self._connection.execute(

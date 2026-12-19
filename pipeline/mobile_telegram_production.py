@@ -87,9 +87,10 @@ def get_due_edition_slots(
     """
     Return publication slots that are already due.
 
-    The watchdog considers the current day and, before the first
-    daily slot, the previous day's final slot. Future slots are
-    excluded. Results are returned in chronological order.
+    The watchdog considers due slots for the current day and also
+    the previous day's final slot while it remains inside the configured
+    catch-up window. Future and expired slots are excluded. Results are
+    returned in chronological order.
     """
     from datetime import timedelta
 
@@ -115,18 +116,21 @@ def get_due_edition_slots(
             )
             candidates.append(resolved)
 
-    if current_time.hour < 7:
-        previous_date = (
-            current_time.date() - timedelta(days=1)
-        )
+    previous_date = current_time.date() - timedelta(days=1)
+    previous_evening = datetime.fromisoformat(
+        f"{previous_date}T20:00"
+    ).replace(tzinfo=TIMEZONE)
+    previous_slot_age = (
+        current_time - previous_evening
+    ).total_seconds() / 3600
 
+    # Keep the prior evening edition eligible for the full catch-up
+    # window, including the hour after today's 07:00 slot begins.
+    if 0 <= previous_slot_age <= MAX_CATCHUP_HOURS:
         resolved = resolve_edition_slot(
-            datetime.fromisoformat(
-                f"{previous_date}T20:00"
-            ).replace(tzinfo=TIMEZONE),
+            previous_evening,
             language=language,
         )
-
         candidates.insert(0, resolved)
 
     unique = {}
@@ -280,18 +284,47 @@ def _write_pending_manifest(
     return path
 
 
+def _ensure_mobile_preview_approved(
+    edition: dict,
+    pages: list[Path],
+    mobile_root: Path,
+) -> str | None:
+    """Create or resume the automatic mobile-preview approval step.
+
+    A crash after writing a PENDING manifest but before approval must not
+    leave the edition permanently blocked on every subsequent run.
+    Explicitly REJECTED manifests remain rejected.
+    """
+    edition_id = str(edition.get("edition_id") or "").strip()
+    manifest_path = _approval_manifest(edition_id)
+
+    if not manifest_path.is_file():
+        _write_pending_manifest(edition, pages, mobile_root)
+
+    approval = get_edition_approval_status(edition_id, manifest_path)
+
+    if approval == "PENDING":
+        approve_edition_preview(_approval_dir(edition_id))
+        approval = get_edition_approval_status(edition_id, manifest_path)
+
+    return approval
+
+
 def _retry_photo_transport(
     *,
     chat_id,
     photo_path,
     caption="",
 ):
-    max_attempts = 6
+    """
+    Retry only explicit Telegram rate limits (HTTP 429).
 
-    for attempt in range(
-        1,
-        max_attempts + 1,
-    ):
+    HTTP 5xx responses and network failures are not retried because the
+    server may have accepted the upload before the response was lost.
+    The caller records those outcomes as UNKNOWN for operator review.
+    """
+    max_attempts = 5
+    for attempt in range(1, max_attempts + 1):
         response = _telegram_send_photo(
             chat_id=chat_id,
             photo_path=photo_path,
@@ -304,47 +337,57 @@ def _retry_photo_transport(
         ):
             return response
 
+        raw = (
+            response.get("response", "")
+            if isinstance(response, dict)
+            else ""
+        )
         retry_after = None
+        if isinstance(raw, str) and raw:
+            try:
+                payload = json.loads(raw)
+                retry_after = (
+                    payload.get("parameters", {}).get("retry_after")
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                retry_after = None
 
-        if isinstance(response, dict):
-            raw = response.get("response")
+        error = (
+            str(response.get("error", ""))
+            if isinstance(response, dict)
+            else ""
+        )
+        retryable = (
+            retry_after is not None
+            or error.startswith("Telegram HTTP 429")
+        )
 
-            if isinstance(raw, str):
-                try:
-                    payload = json.loads(raw)
-                    retry_after = (
-                        payload
-                        .get("parameters", {})
-                        .get("retry_after")
-                    )
-                except Exception:
-                    retry_after = None
+        if not retryable or attempt >= max_attempts:
+            return response
 
         if retry_after is not None:
-            wait_seconds = (
-                int(retry_after) + 2
-            )
+            try:
+                wait_seconds = max(1, int(retry_after)) + 1
+            except (TypeError, ValueError):
+                wait_seconds = min(60, 2 ** attempt)
+        else:
+            wait_seconds = min(60, 2 ** attempt)
 
-            print(
-                "Telegram 429:",
-                f"waiting {wait_seconds}s",
-                f"(attempt {attempt}/{max_attempts})",
-            )
-
-            time.sleep(wait_seconds)
-            continue
-
-        return response
+        print(
+            "Telegram transient error:",
+            error or "rate limited",
+            f"waiting {wait_seconds}s",
+            f"(attempt {attempt}/{max_attempts})",
+        )
+        time.sleep(wait_seconds)
 
     return {
         "ok": False,
-        "error": (
-            "TELEGRAM_RETRY_LIMIT_EXCEEDED"
-        ),
+        "error": "TELEGRAM_RETRY_LIMIT_EXCEEDED",
     }
 
 
-def run_mobile_telegram_release(
+def _run_mobile_telegram_release(
     *,
     current_time: datetime | None = None,
     resolved: dict | None = None,
@@ -396,9 +439,6 @@ def run_mobile_telegram_release(
             "reason": "SLOT_TOO_OLD",
         }
 
-    memory = EditionMemory()
-    state = memory.status(edition_id)
-
     if newspaper_delivery_already_sent(
         edition_id
     ):
@@ -420,32 +460,11 @@ def run_mobile_telegram_release(
         "TIME:",
         resolved["edition_time"],
     )
-    print(
-        "MEMORY STATUS:",
-        state,
-    )
-
-    if state == RUNNING:
-        return {
-            "status": "SKIPPED",
-            "edition_id": edition_id,
-            "reason": "EDITION_RUNNING",
-        }
-
     edition = _load_saved_edition(
         edition_id
     )
 
     if edition is None:
-        if state == COMPLETED:
-            return {
-                "status": "FAILED",
-                "edition_id": edition_id,
-                "reason": (
-                    "COMPLETED_EDITION_ARCHIVE_MISSING"
-                ),
-            }
-
         if dry_run:
             return {
                 "status": "DRY_RUN",
@@ -453,8 +472,11 @@ def run_mobile_telegram_release(
                 "reason": "WOULD_RUN_PRODUCTION",
             }
 
+        # Build the edition for the selected publication slot, not
+        # for the watchdog's wall-clock time. The watchdog may run
+        # several minutes after a slot or catch up an earlier slot.
         production = run_production_job(
-            current_time=current_time,
+            current_time=slot_time,
             language=language,
             timeout=timeout,
         )
@@ -472,6 +494,19 @@ def run_mobile_telegram_release(
                 "status": "FAILED",
                 "edition_id": edition_id,
                 "reason": "EDITION_NOT_RETURNED",
+            }
+
+        generated_edition_id = str(
+            production.get("edition_id")
+            or edition.get("edition_id")
+            or ""
+        ).strip()
+        if generated_edition_id != edition_id:
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "generated_edition_id": generated_edition_id,
+                "reason": "GENERATED_EDITION_SLOT_MISMATCH",
             }
 
         edition["publication_date"] = (
@@ -574,27 +609,17 @@ def run_mobile_telegram_release(
         edition_id
     )
 
-    if not manifest_path.is_file():
-        if dry_run:
-            return {
-                "status": "DRY_RUN",
-                "edition_id": edition_id,
-                "reason": "WOULD_APPROVE_MOBILE",
-            }
+    if not manifest_path.is_file() and dry_run:
+        return {
+            "status": "DRY_RUN",
+            "edition_id": edition_id,
+            "reason": "WOULD_APPROVE_MOBILE",
+        }
 
-        _write_pending_manifest(
-            edition,
-            pages,
-            mobile_root,
-        )
-
-        approve_edition_preview(
-            _approval_dir(edition_id)
-        )
-
-    approval = get_edition_approval_status(
-        edition_id,
-        manifest_path,
+    approval = _ensure_mobile_preview_approved(
+        edition,
+        pages,
+        mobile_root,
     )
 
     if approval != APPROVAL_APPROVED:
@@ -664,6 +689,113 @@ def run_mobile_telegram_release(
     }
 
 
+
+def run_mobile_telegram_release(
+    *,
+    current_time: datetime | None = None,
+    resolved: dict | None = None,
+    language: str = "en",
+    timeout: int = 20,
+    dry_run: bool = False,
+) -> dict:
+    """
+    Run one release with an atomic persistent execution reservation.
+
+    Dry runs never mutate execution state. A successful Telegram delivery
+    is committed as COMPLETED; every unsuccessful attempt is marked FAILED
+    so the next watchdog invocation can retry it.
+    """
+    current_time = current_time if current_time is not None else _now()
+    if resolved is None:
+        resolved = resolve_edition_slot(current_time, language=language)
+
+    edition_id = resolved["edition_id"]
+    slot_time = _edition_slot_datetime(resolved)
+    age_hours = (
+        current_time.astimezone(TIMEZONE) - slot_time
+    ).total_seconds() / 3600
+
+    if age_hours < 0:
+        return {
+            "status": "SKIPPED",
+            "edition_id": edition_id,
+            "reason": "SLOT_NOT_ACTIVE",
+        }
+    if age_hours > MAX_CATCHUP_HOURS:
+        return {
+            "status": "SKIPPED",
+            "edition_id": edition_id,
+            "reason": "SLOT_TOO_OLD",
+        }
+
+    if dry_run:
+        return _run_mobile_telegram_release(
+            current_time=current_time,
+            resolved=resolved,
+            language=language,
+            timeout=timeout,
+            dry_run=True,
+        )
+
+    memory = EditionMemory()
+    try:
+        state = memory.status(edition_id)
+
+        # The delivery log is authoritative if Telegram accepted the
+        # complete edition but the process stopped before memory.complete().
+        if newspaper_delivery_already_sent(edition_id):
+            if state != COMPLETED:
+                if state is None or state == "FAILED":
+                    memory.start(edition_id)
+                memory.complete(edition_id)
+            return {
+                "status": "SKIPPED",
+                "edition_id": edition_id,
+                "reason": "ALREADY_SENT",
+            }
+
+        if state == COMPLETED:
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "COMPLETED_BUT_DELIVERY_NOT_RECORDED",
+            }
+
+        if not memory.start(edition_id):
+            return {
+                "status": "SKIPPED",
+                "edition_id": edition_id,
+                "reason": "EDITION_RUNNING",
+            }
+
+        try:
+            result = _run_mobile_telegram_release(
+                current_time=current_time,
+                resolved=resolved,
+                language=language,
+                timeout=timeout,
+                dry_run=False,
+            )
+        except Exception:
+            memory.fail(edition_id)
+            raise
+
+        if (
+            result.get("status") == "SENT"
+            or (
+                result.get("status") == "SKIPPED"
+                and result.get("reason") == "ALREADY_SENT"
+            )
+        ):
+            memory.complete(edition_id)
+        else:
+            memory.fail(edition_id)
+
+        return result
+    finally:
+        memory.close()
+
+
 def run_mobile_telegram_watchdog(
     *,
     current_time: datetime | None = None,
@@ -699,19 +831,6 @@ def run_mobile_telegram_watchdog(
 
     for resolved in due_slots:
         edition_id = resolved["edition_id"]
-
-        if newspaper_delivery_already_sent(
-            edition_id
-        ):
-            result = {
-                "status": "SKIPPED",
-                "edition_id": edition_id,
-                "reason": "ALREADY_SENT",
-            }
-
-            results.append(result)
-            skipped += 1
-            continue
 
         result = run_mobile_telegram_release(
             current_time=current_time,

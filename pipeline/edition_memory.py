@@ -19,6 +19,9 @@ COMPLETED = "COMPLETED"
 FAILED = "FAILED"
 
 
+RUNNING_STALE_MINUTES = 30
+
+
 VALID_STATUSES = {
     RUNNING,
     COMPLETED,
@@ -119,7 +122,9 @@ class EditionMemory:
         """
         Mark an edition as RUNNING.
 
-        Returns False when the edition already has a state.
+        A FAILED edition can be retried. A RUNNING reservation older
+        than RUNNING_STALE_MINUTES can be reclaimed after a crashed
+        worker; the atomic upsert prevents simultaneous claims.
         """
 
         if not self._valid_edition_id(edition_id):
@@ -127,34 +132,30 @@ class EditionMemory:
 
         edition_id = edition_id.strip()
 
-        try:
-            self._connection.execute(
-                """
-                INSERT INTO edition_memory (
-                    edition_id,
-                    status,
-                    created_at,
-                    completed_at
-                )
-                VALUES (
-                    ?,
-                    ?,
-                    CURRENT_TIMESTAMP,
-                    NULL
-                )
-                """,
-                (
-                    edition_id,
-                    RUNNING,
-                ),
+        cursor = self._connection.execute(
+            """
+            INSERT INTO edition_memory (
+                edition_id, status, created_at, completed_at
             )
-
-            self._connection.commit()
-
-        except sqlite3.IntegrityError:
-            return False
-
-        return True
+            VALUES (?, ?, CURRENT_TIMESTAMP, NULL)
+            ON CONFLICT(edition_id) DO UPDATE SET
+                status = excluded.status,
+                created_at = CURRENT_TIMESTAMP,
+                completed_at = NULL
+            WHERE edition_memory.status = ?
+               OR (
+                    edition_memory.status = ?
+                    AND edition_memory.created_at <
+                        datetime('now', ?)
+               )
+            """,
+            (
+                edition_id, RUNNING, FAILED, RUNNING,
+                f"-{RUNNING_STALE_MINUTES} minutes",
+            ),
+        )
+        self._connection.commit()
+        return cursor.rowcount > 0
 
     def complete(
         self,

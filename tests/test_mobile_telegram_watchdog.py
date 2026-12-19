@@ -129,28 +129,25 @@ def test_watchdog_second_run_does_not_duplicate_sent_slots(monkeypatch):
         tzinfo=TZ,
     )
 
-    sent = set()
-    calls = []
-
-    def fake_already_sent(edition_id):
-        return edition_id in sent
+    published = set()
+    attempts = []
 
     def fake_release(*, current_time=None, resolved=None, **kwargs):
         edition_id = resolved["edition_id"]
+        attempts.append(edition_id)
 
-        calls.append(edition_id)
+        if edition_id in published:
+            return {
+                "status": "SKIPPED",
+                "edition_id": edition_id,
+                "reason": "ALREADY_SENT",
+            }
 
-        sent.add(edition_id)
-
+        published.add(edition_id)
         return {
             "status": "SENT",
             "edition_id": edition_id,
         }
-
-    monkeypatch.setattr(
-        "pipeline.mobile_telegram_production.newspaper_delivery_already_sent",
-        fake_already_sent,
-    )
 
     monkeypatch.setattr(
         "pipeline.mobile_telegram_production.run_mobile_telegram_release",
@@ -166,9 +163,17 @@ def test_watchdog_second_run_does_not_duplicate_sent_slots(monkeypatch):
     )
 
     assert first["status"] == "COMPLETED"
+    assert first["sent"] == 2
     assert second["status"] == "COMPLETED"
-
-    assert calls == [
+    assert second["sent"] == 0
+    assert second["skipped"] == 2
+    assert published == {
+        "AROUND-THE-MAIN-EN-2026-09-16-0700",
+        "AROUND-THE-MAIN-EN-2026-09-16-1300",
+    }
+    assert attempts == [
+        "AROUND-THE-MAIN-EN-2026-09-16-0700",
+        "AROUND-THE-MAIN-EN-2026-09-16-1300",
         "AROUND-THE-MAIN-EN-2026-09-16-0700",
         "AROUND-THE-MAIN-EN-2026-09-16-1300",
     ]
@@ -289,4 +294,46 @@ def test_watchdog_catches_up_multiple_missed_slots(monkeypatch):
     assert calls == [
         "AROUND-THE-MAIN-EN-2026-09-16-0700",
         "AROUND-THE-MAIN-EN-2026-09-16-1300",
+    ]
+
+
+
+def test_watchdog_keeps_previous_evening_slot_after_0700_within_catchup_window():
+    now = datetime(
+        2026,
+        9,
+        17,
+        7,
+        30,
+        tzinfo=TZ,
+    )
+
+    slots = get_due_edition_slots(now)
+
+    assert [
+        (item["edition_date"], item["edition_time"])
+        for item in slots
+    ] == [
+        ("2026-09-16", "20:00"),
+        ("2026-09-17", "07:00"),
+    ]
+
+
+def test_watchdog_expires_previous_evening_slot_after_catchup_window():
+    now = datetime(
+        2026,
+        9,
+        17,
+        8,
+        1,
+        tzinfo=TZ,
+    )
+
+    slots = get_due_edition_slots(now)
+
+    assert [
+        (item["edition_date"], item["edition_time"])
+        for item in slots
+    ] == [
+        ("2026-09-17", "07:00"),
     ]

@@ -158,6 +158,18 @@ def _telegram_send_photo(
         }
 
 
+
+def _delivery_outcome_is_ambiguous(error: str) -> bool:
+    """Return True when the Telegram response cannot prove non-delivery."""
+    if not error.startswith("Telegram HTTP "):
+        return True
+    try:
+        status_code = int(error.split()[-1])
+    except (TypeError, ValueError):
+        return True
+    return status_code == 408 or 500 <= status_code <= 599
+
+
 def publish_edition_newspaper_to_telegram(
     edition_id: str,
     page_paths,
@@ -259,23 +271,72 @@ def publish_edition_newspaper_to_telegram(
         }
 
     message_ids = []
+    sent_pages = []
+    skipped_pages = []
     total = len(pages)
 
     for index, page in enumerate(pages, start=1):
+        page_status = log.page_status(
+            identity, TELEGRAM_NEWSPAPER, index
+        )
+        if page_status == "SENT":
+            skipped_pages.append(index)
+            continue
+        if page_status == "UNKNOWN":
+            return {
+                "status": "REVIEW_REQUIRED",
+                "edition_id": edition_id,
+                "reason": "PAGE_DELIVERY_OUTCOME_UNKNOWN",
+                "page_number": index,
+                "pages_sent": len(sent_pages) + len(skipped_pages),
+                "pages_total": total,
+                "sent_page_numbers": sent_pages,
+                "already_sent_page_numbers": skipped_pages,
+            }
+
+        # Persist an in-flight marker BEFORE the network request. If the
+        # process is terminated after Telegram accepts the upload but before
+        # the success record is committed, the next run must stop for review
+        # rather than blindly sending a possible duplicate.
+        if not log.claim_page_attempt(
+            identity, TELEGRAM_NEWSPAPER, index
+        ):
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "PAGE_ATTEMPT_ALREADY_CLAIMED_OR_STATE_NOT_SAVED",
+                "page_number": index,
+            }
+
         # Telegram publication is image-only.
         # No caption/text block is attached below the newspaper page.
-        caption = ""
-
         response = transport(
             chat_id=chat_id,
             photo_path=str(page),
-            caption=caption,
+            caption="",
         )
 
         if not (
             isinstance(response, dict)
             and response.get("ok") is True
         ):
+            error_text = str(response.get("error", "")) if isinstance(response, dict) else "Invalid Telegram transport response"
+            if not _delivery_outcome_is_ambiguous(error_text):
+                # A definitive Telegram 4xx rejection proves that this
+                # page was not accepted; allow a later attempt to resume.
+                if not log.resolve_page_uncertain(
+                    identity,
+                    TELEGRAM_NEWSPAPER,
+                    index,
+                    delivered=False,
+                ):
+                    return {
+                        "status": "FAILED",
+                        "edition_id": edition_id,
+                        "reason": "PAGE_REJECTION_STATE_NOT_SAVED",
+                        "page_number": index,
+                        "response": response,
+                    }
             log.record_failed(
                 identity,
                 TELEGRAM_NEWSPAPER,
@@ -286,8 +347,10 @@ def publish_edition_newspaper_to_telegram(
                 "edition_id": edition_id,
                 "reason": "TELEGRAM_API_ERROR",
                 "page_number": index,
-                "pages_sent": len(message_ids),
+                "pages_sent": len(sent_pages) + len(skipped_pages),
                 "pages_total": total,
+                "sent_page_numbers": sent_pages,
+                "already_sent_page_numbers": skipped_pages,
                 "response": response,
             }
 
@@ -298,6 +361,21 @@ def publish_edition_newspaper_to_telegram(
             else None
         )
         message_ids.append(message_id)
+
+        if not log.record_page_sent(
+            identity,
+            TELEGRAM_NEWSPAPER,
+            index,
+            message_id,
+        ):
+            return {
+                "status": "FAILED",
+                "edition_id": edition_id,
+                "reason": "PAGE_DELIVERY_STATE_NOT_SAVED",
+                "page_number": index,
+                "message_id": message_id,
+            }
+        sent_pages.append(index)
 
     log.record_sent(
         identity,
