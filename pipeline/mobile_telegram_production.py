@@ -284,6 +284,32 @@ def _write_pending_manifest(
     return path
 
 
+def _ensure_mobile_preview_approved(
+    edition: dict,
+    pages: list[Path],
+    mobile_root: Path,
+) -> str | None:
+    """Create or resume the automatic mobile-preview approval step.
+
+    A crash after writing a PENDING manifest but before approval must not
+    leave the edition permanently blocked on every subsequent run.
+    Explicitly REJECTED manifests remain rejected.
+    """
+    edition_id = str(edition.get("edition_id") or "").strip()
+    manifest_path = _approval_manifest(edition_id)
+
+    if not manifest_path.is_file():
+        _write_pending_manifest(edition, pages, mobile_root)
+
+    approval = get_edition_approval_status(edition_id, manifest_path)
+
+    if approval == "PENDING":
+        approve_edition_preview(_approval_dir(edition_id))
+        approval = get_edition_approval_status(edition_id, manifest_path)
+
+    return approval
+
+
 def _retry_photo_transport(
     *,
     chat_id,
@@ -583,27 +609,17 @@ def _run_mobile_telegram_release(
         edition_id
     )
 
-    if not manifest_path.is_file():
-        if dry_run:
-            return {
-                "status": "DRY_RUN",
-                "edition_id": edition_id,
-                "reason": "WOULD_APPROVE_MOBILE",
-            }
+    if not manifest_path.is_file() and dry_run:
+        return {
+            "status": "DRY_RUN",
+            "edition_id": edition_id,
+            "reason": "WOULD_APPROVE_MOBILE",
+        }
 
-        _write_pending_manifest(
-            edition,
-            pages,
-            mobile_root,
-        )
-
-        approve_edition_preview(
-            _approval_dir(edition_id)
-        )
-
-    approval = get_edition_approval_status(
-        edition_id,
-        manifest_path,
+    approval = _ensure_mobile_preview_approved(
+        edition,
+        pages,
+        mobile_root,
     )
 
     if approval != APPROVAL_APPROVED:
