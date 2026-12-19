@@ -762,10 +762,14 @@ def run_mobile_telegram_release(
             }
 
         if not memory.start(edition_id):
+            # A live reservation is not a successful skip: it means this
+            # due publication slot is blocked. Surface it as a failed run
+            # so Actions alerts and the next scheduled poll retries it.
             return {
-                "status": "SKIPPED",
+                "status": "FAILED",
                 "edition_id": edition_id,
                 "reason": "EDITION_RUNNING",
+                "previous_status": state,
             }
 
         try:
