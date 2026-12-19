@@ -166,7 +166,7 @@ def test_stale_running_edition_can_be_reclaimed_after_crash(tmp_path):
     memory = EditionMemory(tmp_path / "editions.sqlite3")
     assert memory.start(EDITION_ID) is True
     memory._connection.execute(
-        "UPDATE edition_memory SET created_at = datetime('now', '-31 minutes') WHERE edition_id = ?",
+        "UPDATE edition_memory SET created_at = datetime('now', '-11 minutes') WHERE edition_id = ?",
         (EDITION_ID,),
     )
     memory._connection.commit()
@@ -187,7 +187,7 @@ def test_running_edition_is_reclaimed_after_recovery_window(tmp_path):
     memory = EditionMemory(tmp_path / "editions.sqlite3")
     assert memory.start(EDITION_ID) is True
     memory._connection.execute(
-        "UPDATE edition_memory SET created_at = datetime('now', '-31 minutes') WHERE edition_id = ?",
+        "UPDATE edition_memory SET created_at = datetime('now', '-11 minutes') WHERE edition_id = ?",
         (EDITION_ID,),
     )
     memory._connection.commit()
