@@ -2,7 +2,7 @@ name: AROUND THE MAIN - Mobile Telegram Production
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
       timezone: "America/New_York"
   workflow_dispatch:
 
@@ -16,6 +16,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     env:
       TZ: America/New_York
