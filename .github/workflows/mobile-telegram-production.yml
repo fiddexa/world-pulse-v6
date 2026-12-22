@@ -92,6 +92,31 @@ jobs:
             fi
           done
 
+      - name: Diagnose blocked edition state
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          edition_id = "AROUND-THE-MAIN-EN-2026-12-21-2000"
+          for filename in ("data/edition_memory.sqlite3", "data/edition_delivery.sqlite3"):
+              path = Path(filename)
+              print(f"=== {filename} === exists={path.exists()} size={path.stat().st_size if path.exists() else 0}")
+              if not path.exists():
+                  continue
+              db = sqlite3.connect(str(path))
+              tables = db.execute("SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
+              for name, schema in tables:
+                  print("TABLE:", name, "SCHEMA:", schema)
+                  columns = [row[1] for row in db.execute(f'PRAGMA table_info("{name}")')]
+                  print("COLUMNS:", columns)
+                  if "edition_id" in columns:
+                      rows = db.execute(f'SELECT * FROM "{name}" WHERE edition_id = ?', (edition_id,)).fetchall()
+                      print("EDITION ROWS:", rows)
+              db.close()
+          PY
+
       - name: Run Mobile Telegram release
         id: release
         shell: bash
