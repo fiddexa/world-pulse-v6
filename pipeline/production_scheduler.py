@@ -47,6 +47,7 @@ def get_scheduled_edition(
     current_time: datetime,
     *,
     language: str = "en",
+    manage_edition_memory: bool = True,
 ) -> dict:
     """
     Resolve the edition slot for the supplied moment.
@@ -111,8 +112,9 @@ def run_scheduled_edition(
     if edition_memory is None:
         edition_memory = EditionMemory()
 
-    # Atomically reserve this edition.
-    if not edition_memory.start(edition_id):
+    # The outer mobile release may already own the reservation. In that
+    # case it remains responsible for completing/failing the full delivery.
+    if manage_edition_memory and not edition_memory.start(edition_id):
         return {
             "status": SKIPPED,
             "edition_id": edition_id,
@@ -141,7 +143,8 @@ def run_scheduled_edition(
         )
 
         if edition is None:
-            edition_memory.fail(edition_id)
+            if manage_edition_memory:
+                edition_memory.fail(edition_id)
 
             return {
                 "status": FAILED_RESULT,
@@ -153,7 +156,8 @@ def run_scheduled_edition(
                 "edition_time": resolved["edition_time"],
             }
 
-        edition_memory.complete(edition_id)
+        if manage_edition_memory:
+            edition_memory.complete(edition_id)
 
         # Keep the edition number inside the edition object so every
         # downstream format uses the same number.
@@ -174,5 +178,6 @@ def run_scheduled_edition(
         }
 
     except Exception:
-        edition_memory.fail(edition_id)
+        if manage_edition_memory:
+            edition_memory.fail(edition_id)
         raise
