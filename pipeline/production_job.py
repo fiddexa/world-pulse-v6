@@ -96,6 +96,7 @@ def run_production_job(
     edition_memory=None,
     event_memory=None,
     language: str = "en",
+    manage_edition_memory: bool = True,
 ) -> dict:
     """
     Execute one production edition job.
@@ -175,6 +176,7 @@ def run_production_job(
         edition_memory=edition_memory,
         event_memory=event_memory,
         language=language,
+        manage_edition_memory=manage_edition_memory,
     )
 
 def run_test_production_job(
