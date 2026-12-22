@@ -124,6 +124,34 @@ jobs:
           set -euo pipefail
 
           python - <<'PY'
+          import inspect
+          from pathlib import Path
+          from pipeline.edition_memory import EditionMemory
+          import pipeline.edition_memory as memory_module
+          import pipeline.mobile_telegram_production as production_module
+
+          print("RUNTIME CWD:", Path.cwd())
+          print("RUNTIME MEMORY MODULE:", memory_module.__file__)
+          print("RUNTIME PRODUCTION MODULE:", production_module.__file__)
+          print("RUNTIME MEMORY SOURCE:", inspect.getsource(EditionMemory.start))
+
+          original_status = EditionMemory.status
+          original_start = EditionMemory.start
+
+          def traced_status(self, edition_id):
+              value = original_status(self, edition_id)
+              print("TRACE MEMORY STATUS:", str(self.db_path.resolve()), edition_id, value)
+              return value
+
+          def traced_start(self, edition_id):
+              print("TRACE MEMORY START BEFORE:", str(self.db_path.resolve()), edition_id, original_status(self, edition_id))
+              value = original_start(self, edition_id)
+              print("TRACE MEMORY START RESULT:", edition_id, value, original_status(self, edition_id))
+              return value
+
+          EditionMemory.status = traced_status
+          EditionMemory.start = traced_start
+
           from pipeline.mobile_telegram_production import (
               run_mobile_telegram_watchdog,
           )
