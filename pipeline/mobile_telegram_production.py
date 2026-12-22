@@ -744,9 +744,10 @@ def run_mobile_telegram_release(
         # The delivery log is authoritative if Telegram accepted the
         # complete edition but the process stopped before memory.complete().
         if newspaper_delivery_already_sent(edition_id):
+            # Telegram delivery log is authoritative. Do not acquire a new
+            # RUNNING reservation merely to reconcile an already-sent edition:
+            # that reservation can block a later duplicate/catch-up slot.
             if state != COMPLETED:
-                if state is None or state == "FAILED":
-                    memory.start(edition_id)
                 memory.complete(edition_id)
             return {
                 "status": "SKIPPED",
