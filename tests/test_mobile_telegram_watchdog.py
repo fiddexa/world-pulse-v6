@@ -372,3 +372,37 @@ def test_watchdog_fails_when_due_edition_is_still_running(monkeypatch):
     assert result["failed"] == 1
     assert result["processed"][0]["reason"] == "EDITION_RUNNING"
     assert len(result["processed"]) == 1
+
+def test_watchdog_does_not_treat_running_reservation_as_successful_skip(monkeypatch):
+    from pipeline.mobile_telegram_production import (
+        run_mobile_telegram_watchdog,
+    )
+
+    now = datetime(
+        2026,
+        9,
+        16,
+        13,
+        30,
+        tzinfo=TZ,
+    )
+
+    def fake_release(*, current_time=None, resolved=None, **kwargs):
+        return {
+            "status": "SKIPPED",
+            "edition_id": resolved["edition_id"],
+            "reason": "EDITION_RUNNING",
+            "previous_status": "RUNNING",
+        }
+
+    monkeypatch.setattr(
+        "pipeline.mobile_telegram_production.run_mobile_telegram_release",
+        fake_release,
+    )
+
+    result = run_mobile_telegram_watchdog(current_time=now)
+
+    assert result["status"] == "FAILED"
+    assert result["sent"] == 0
+    assert result["failed"] == 1
+    assert result["reason"] == "EDITION_RUNNING"
