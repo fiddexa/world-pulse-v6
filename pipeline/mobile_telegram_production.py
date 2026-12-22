@@ -833,8 +833,17 @@ def run_mobile_telegram_watchdog(
     sent = 0
     skipped = 0
 
+    seen_edition_ids: set[str] = set()
+
     for resolved in due_slots:
         edition_id = resolved["edition_id"]
+
+        # Slot discovery may yield the same edition more than once when
+        # multiple due windows resolve to one catch-up edition. Never reserve
+        # or publish the same edition twice within one watchdog invocation.
+        if edition_id in seen_edition_ids:
+            continue
+        seen_edition_ids.add(edition_id)
 
         result = run_mobile_telegram_release(
             current_time=current_time,
