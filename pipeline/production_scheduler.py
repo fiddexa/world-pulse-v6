@@ -47,7 +47,6 @@ def get_scheduled_edition(
     current_time: datetime,
     *,
     language: str = "en",
-    manage_edition_memory: bool = True,
 ) -> dict:
     """
     Resolve the edition slot for the supplied moment.
@@ -68,6 +67,7 @@ def run_scheduled_edition(
     edition_memory=None,
     event_memory=None,
     language: str = "en",
+    manage_edition_memory: bool = True,
 ) -> dict:
     """
     Run the edition corresponding to current_time.
