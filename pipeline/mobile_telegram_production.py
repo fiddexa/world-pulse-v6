@@ -479,6 +479,7 @@ def _run_mobile_telegram_release(
             current_time=slot_time,
             language=language,
             timeout=timeout,
+            manage_edition_memory=False,
         )
 
         if production.get("status") != "COMPLETED":
