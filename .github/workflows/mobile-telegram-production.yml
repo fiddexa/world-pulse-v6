@@ -108,12 +108,37 @@ jobs:
           print(result)
 
           status = result.get("status")
+          processed = result.get("processed") or []
+          sent = int(result.get("sent") or 0)
+          failed = int(result.get("failed") or 0)
 
-          if status in {"COMPLETED", "SENT", "SKIPPED"}:
+          # A green workflow must mean pages were sent, every due edition
+          # was already delivered, or there were no due slots. Never accept
+          # a generic COMPLETED/SKIPPED result with blocked editions.
+          all_already_sent = bool(processed) and all(
+              item.get("status") == "SKIPPED"
+              and item.get("reason") == "ALREADY_SENT"
+              for item in processed
+          )
+
+          if status == "SENT":
+              raise SystemExit(0)
+
+          if (
+              status == "COMPLETED"
+              and failed == 0
+              and (
+                  sent > 0
+                  or all_already_sent
+                  or not processed
+              )
+          ):
               raise SystemExit(0)
 
           raise SystemExit(
-              f"Production release failed with status: {status}"
+              "Production release did not complete delivery safely: "
+              f"status={status}, sent={sent}, skipped={result.get('skipped', 0)}, "
+              f"failed={failed}, processed={processed}"
           )
           PY
 
