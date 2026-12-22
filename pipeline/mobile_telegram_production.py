@@ -853,8 +853,28 @@ def run_mobile_telegram_watchdog(
             continue
 
         if status == "SKIPPED":
-            skipped += 1
-            continue
+            # Only a confirmed prior Telegram delivery is a benign skip.
+            # A stale/live RUNNING reservation must never be reported as
+            # a successful watchdog completion with zero pages delivered.
+            if (
+                result.get("reason") == "ALREADY_SENT"
+                and result.get("previous_status") != RUNNING
+            ):
+                skipped += 1
+                continue
+
+            return {
+                "status": "FAILED",
+                "processed": results,
+                "sent": sent,
+                "skipped": skipped,
+                "failed": 1,
+                "reason": (
+                    "EDITION_RUNNING"
+                    if result.get("previous_status") == RUNNING
+                    else result.get("reason", "UNEXPECTED_SKIP")
+                ),
+            }
 
         return {
             "status": "FAILED",
