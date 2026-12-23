@@ -864,11 +864,19 @@ def run_mobile_telegram_watchdog(
             continue
 
         if status == "SKIPPED":
+            reason = result.get("reason")
+
+            # Expired slots are intentionally not published, but must not
+            # block a later due slot that is still inside the catch-up window.
+            if reason == "SLOT_TOO_OLD":
+                skipped += 1
+                continue
+
             # Only a confirmed prior Telegram delivery is a benign skip.
             # A stale/live RUNNING reservation must never be reported as
             # a successful watchdog completion with zero pages delivered.
             if (
-                result.get("reason") == "ALREADY_SENT"
+                reason == "ALREADY_SENT"
                 and result.get("previous_status") != RUNNING
             ):
                 skipped += 1
@@ -883,7 +891,7 @@ def run_mobile_telegram_watchdog(
                 "reason": (
                     "EDITION_RUNNING"
                     if result.get("previous_status") == RUNNING
-                    else result.get("reason", "UNEXPECTED_SKIP")
+                    else reason or "UNEXPECTED_SKIP"
                 ),
             }
 
