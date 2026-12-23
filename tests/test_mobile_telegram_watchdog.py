@@ -406,3 +406,45 @@ def test_watchdog_does_not_treat_running_reservation_as_successful_skip(monkeypa
     assert result["sent"] == 0
     assert result["failed"] == 1
     assert result["reason"] == "EDITION_RUNNING"
+
+def test_watchdog_skips_expired_slot_and_continues_with_later_due_slots(monkeypatch):
+    from pipeline.mobile_telegram_production import (
+        run_mobile_telegram_watchdog,
+    )
+
+    now = datetime(
+        2026,
+        9,
+        16,
+        20,
+        30,
+        tzinfo=TZ,
+    )
+
+    calls = []
+
+    def fake_release(*, current_time=None, resolved=None, **kwargs):
+        calls.append(resolved["edition_time"])
+        if resolved["edition_time"] == "07:00":
+            return {
+                "status": "SKIPPED",
+                "edition_id": resolved["edition_id"],
+                "reason": "SLOT_TOO_OLD",
+            }
+        return {
+            "status": "SENT",
+            "edition_id": resolved["edition_id"],
+        }
+
+    monkeypatch.setattr(
+        "pipeline.mobile_telegram_production.run_mobile_telegram_release",
+        fake_release,
+    )
+
+    result = run_mobile_telegram_watchdog(current_time=now)
+
+    assert calls == ["07:00", "13:00", "20:00"]
+    assert result["status"] == "COMPLETED"
+    assert result["sent"] == 2
+    assert result["skipped"] == 1
+    assert result["failed"] == 0
