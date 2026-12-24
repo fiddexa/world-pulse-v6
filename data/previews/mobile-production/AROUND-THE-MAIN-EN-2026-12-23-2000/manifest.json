@@ -1,0 +1,20 @@
+{
+  "edition_id": "AROUND-THE-MAIN-EN-2026-12-23-2000",
+  "edition_year": 2026,
+  "edition_number": 364,
+  "edition_label": "EDITION 0364",
+  "event_count": 13,
+  "approval_status": "APPROVED",
+  "full_edition": {
+    "source": "NOT_RENDERED_MOBILE_ONLY"
+  },
+  "mobile_edition": {
+    "source": "data/newspaper/AROUND-THE-MAIN-EN-2026-12-23-2000/mobile",
+    "file": "data/newspaper/AROUND-THE-MAIN-EN-2026-12-23-2000/mobile/mobile.png",
+    "pages": [
+      "data/newspaper/AROUND-THE-MAIN-EN-2026-12-23-2000/mobile/page-01.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2026-12-23-2000/mobile/page-02.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2026-12-23-2000/mobile/page-03.png"
+    ]
+  }
+}
