@@ -1,6 +1,6 @@
 {
   "2026": {
-    "last_number": 381,
+    "last_number": 382,
     "slots": {
       "AROUND-THE-MAIN-EN-2026-09-07-0700": 1,
       "AROUND-THE-MAIN-EN-2026-09-07-2000": 2,
@@ -382,7 +382,8 @@
       "AROUND-THE-MAIN-EN-2026-12-28-1300": 378,
       "AROUND-THE-MAIN-EN-2026-12-28-2000": 379,
       "AROUND-THE-MAIN-EN-2026-12-29-0700": 380,
-      "AROUND-THE-MAIN-EN-2026-12-29-1300": 381
+      "AROUND-THE-MAIN-EN-2026-12-29-1300": 381,
+      "AROUND-THE-MAIN-EN-2026-12-29-2000": 382
     }
   }
 }
