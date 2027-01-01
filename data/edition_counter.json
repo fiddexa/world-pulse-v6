@@ -391,5 +391,12 @@
       "AROUND-THE-MAIN-EN-2026-12-31-1300": 387,
       "AROUND-THE-MAIN-EN-2026-12-31-2000": 388
     }
+  },
+  "2027": {
+    "last_number": 2,
+    "slots": {
+      "AROUND-THE-MAIN-EN-2027-01-01-0700": 1,
+      "AROUND-THE-MAIN-EN-2027-01-01-1300": 2
+    }
   }
 }
