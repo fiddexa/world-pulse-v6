@@ -1,0 +1,23 @@
+{
+  "edition_id": "AROUND-THE-MAIN-EN-2027-01-02-0700",
+  "edition_year": 2027,
+  "edition_number": 4,
+  "edition_label": "EDITION 0004",
+  "event_count": 25,
+  "approval_status": "APPROVED",
+  "full_edition": {
+    "source": "NOT_RENDERED_MOBILE_ONLY"
+  },
+  "mobile_edition": {
+    "source": "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile",
+    "file": "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/mobile.png",
+    "pages": [
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-01.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-02.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-03.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-04.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-05.png",
+      "data/newspaper/AROUND-THE-MAIN-EN-2027-01-02-0700/mobile/page-06.png"
+    ]
+  }
+}

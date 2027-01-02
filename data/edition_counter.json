@@ -393,11 +393,12 @@
     }
   },
   "2027": {
-    "last_number": 3,
+    "last_number": 4,
     "slots": {
       "AROUND-THE-MAIN-EN-2027-01-01-0700": 1,
       "AROUND-THE-MAIN-EN-2027-01-01-1300": 2,
-      "AROUND-THE-MAIN-EN-2027-01-01-2000": 3
+      "AROUND-THE-MAIN-EN-2027-01-01-2000": 3,
+      "AROUND-THE-MAIN-EN-2027-01-02-0700": 4
     }
   }
 }
